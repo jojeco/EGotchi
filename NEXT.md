@@ -63,10 +63,22 @@
   `game/eventLog.js` now derives the real moment for `sick` (`zeroSince + SICK_AFTER_MS`) and
   `evolved` (the stage-boundary crossing from `prev.updatedAt`/`ageMs`) events, clamped into
   `[prev.updatedAt, now]`, and sorts the returned batch by `at` ascending.
-- Achievements unlocked while offline are still stamped at load time (not their real offline
-  moment), because `evaluateAchievements` runs after decay — still open.
+- [x] Achievements unlocked while offline were stamped at load time (not their real offline
+  moment), because `evaluateAchievements` runs after decay. Done: `backdateOfflineUnlocks` in
+  `game/eventLog.js` re-derives the real crossing moment for the four achievements decay alone
+  can unlock (`hatched`/`grown_up`/`radiant` at their stage boundary, `devoted` at the 30-minute
+  care-streak crossing), clamped into `[prev.updatedAt, now]`, reusing the same `clampAt`
+  approach as `evolved`/`sick`. Every other achievement (actions, stat recovery, "pampered")
+  can't be caused by decay, so it keeps `now`. Wired into `App.js`'s load path, before the
+  result is handed to `recordTransition`.
 - Add a small component/integration test (or at least a bundle check) for `App.js`; today
   only the pure `game/` modules are covered.
+- The multi-stage-jump-logs-only-one-evolved-event quirk (a long offline gap that crosses two
+  stage boundaries only logs the final one) is unrelated to the offline-achievement fix above
+  and still open.
+- `backdateOfflineUnlocks` only covers the four achievements decay alone can unlock; if a future
+  achievement becomes decay-derivable (e.g. a streak-based one that isn't `devoted`), it needs
+  adding to `OFFLINE_BACKDATE_IDS` and its own branch.
 - [x] `App.js` now saves on an `AppState` background/inactive transition (in addition to the
   interval and action saves), but on native that still writes through the in-memory store
   from the persistence TODO above, so a true app kill after backgrounding still loses state;

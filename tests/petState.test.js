@@ -999,6 +999,85 @@ test('diffEvents never throws on a pet missing updatedAt/zeroSince/ageMs, and fa
   assert.strictEqual(events.find(e => e.type === 'evolved').at, now)
 })
 
+// --- backdateOfflineUnlocks -------------------------------------------------------------------
+
+test('offline load 5 minutes from a fresh egg backdates hatched to the Baby boundary, not load time', () => {
+  const base = petState.createPet(T0)
+  const loadedAt = T0 + 5 * MIN
+  const decayed = petState.applyDecay(base, loadedAt)
+  const evaluated = achievements.evaluateAchievements(decayed, loadedAt).pet
+  assert.strictEqual(evaluated.achievements.hatched, loadedAt, 'evaluateAchievements stamps load time before backdating')
+  const backdated = eventLog.backdateOfflineUnlocks(base, evaluated, loadedAt)
+  const expectedAt = T0 + petState.STAGE_AGE_MS.baby
+  assert.strictEqual(backdated.achievements.hatched, expectedAt)
+  const events = eventLog.diffEvents(base, backdated, loadedAt)
+  const achievementEvent = events.find(e => e.type === 'achievement' && e.detail.id === 'hatched')
+  assert.strictEqual(achievementEvent.at, expectedAt, 'the log event must carry the same backdated moment')
+})
+
+test('an offline gap crossing into Adult stamps grown_up and radiant at the Adult boundary', () => {
+  const adultAge = petState.STAGE_AGE_MS.adult
+  const prev = { updatedAt: T0, ageMs: adultAge - 5 * MIN, history: {}, achievements: {} }
+  const now = T0 + 20 * MIN
+  const next = { ageMs: adultAge + 15 * MIN, history: {}, achievements: { grown_up: now, radiant: now } }
+  const result = eventLog.backdateOfflineUnlocks(prev, next, now)
+  const expectedAt = T0 + 5 * MIN
+  assert.strictEqual(result.achievements.grown_up, expectedAt)
+  assert.strictEqual(result.achievements.radiant, expectedAt)
+  assert.ok(expectedAt >= prev.updatedAt && expectedAt <= now, 'must land inside [prev.updatedAt, now]')
+})
+
+test('an unbroken 30-minute care streak crossing backdates devoted to the crossing moment', () => {
+  const now = T0 + 10 * MIN
+  const prev = { updatedAt: T0, ageMs: 0, history: { careStreakMs: 25 * MIN }, achievements: {} }
+  const next = { ageMs: 10 * MIN, history: { careStreakMs: 35 * MIN }, achievements: { devoted: now } }
+  const result = eventLog.backdateOfflineUnlocks(prev, next, now)
+  assert.strictEqual(result.achievements.devoted, T0 + 5 * MIN)
+})
+
+test('a care streak reset by sickness during the gap does not backdate devoted', () => {
+  const now = T0 + 10 * MIN
+  const prev = { updatedAt: T0, ageMs: 0, history: { careStreakMs: 25 * MIN }, achievements: {} }
+  // Streak was reset mid-gap (sick), so devoted never unlocked in this scenario.
+  const next = { ageMs: 10 * MIN, history: { careStreakMs: 2 * MIN }, achievements: {} }
+  const result = eventLog.backdateOfflineUnlocks(prev, next, now)
+  assert.strictEqual(result, next, 'nothing newly unlocked, so the same reference comes back')
+})
+
+test('backdateOfflineUnlocks returns the same reference when nothing is newly unlocked', () => {
+  const prev = { updatedAt: T0, ageMs: 0, history: {}, achievements: { hatched: T0 } }
+  const next = { ageMs: petState.STAGE_AGE_MS.baby, history: {}, achievements: { hatched: T0 } }
+  const now = T0 + petState.STAGE_AGE_MS.baby
+  const result = eventLog.backdateOfflineUnlocks(prev, next, now)
+  assert.strictEqual(result, next)
+})
+
+test('an achievement already unlocked (same id/value in prev and next) is never re-stamped', () => {
+  const now = T0 + petState.STAGE_AGE_MS.baby + 999
+  const prev = { updatedAt: T0, ageMs: petState.STAGE_AGE_MS.baby, history: {}, achievements: { hatched: T0 + 1 } }
+  const next = { ageMs: now - T0, history: {}, achievements: { hatched: T0 + 1 } }
+  const result = eventLog.backdateOfflineUnlocks(prev, next, now)
+  assert.strictEqual(result.achievements.hatched, T0 + 1, 'an already-unlocked achievement must not move')
+})
+
+test('a non-offline-eligible id like first_meal keeps `now` even when newly unlocked', () => {
+  const now = T0 + 999
+  const prev = { updatedAt: T0, ageMs: 100, history: {}, achievements: {} }
+  const next = { ageMs: 200, history: {}, achievements: { first_meal: now } }
+  const result = eventLog.backdateOfflineUnlocks(prev, next, now)
+  assert.strictEqual(result, next, 'first_meal is not offline-eligible, so nothing changes')
+})
+
+test('backdateOfflineUnlocks never throws on garbage/missing prev, and falls back to now', () => {
+  const now = T0 + 999
+  const next = { ageMs: 200, history: { careStreakMs: 40 * MIN }, achievements: { hatched: now, grown_up: now, radiant: now, devoted: now } }
+  for (const badPrev of [null, undefined, {}, { updatedAt: T0 }, { ageMs: 100 }]) {
+    let result
+    assert.doesNotThrow(() => { result = eventLog.backdateOfflineUnlocks(badPrev, next, now) })
+    assert.strictEqual(result, next, 'missing updatedAt/ageMs must fall back to keeping `now`')
+  }
+})
+
 test('a new achievement unlock logs an achievement event at its stored unlock timestamp; re-evaluating does not duplicate', () => {
   const prev = petState.createPet(T0)
   const fed = petState.applyAction(prev, 'feed', T0).pet

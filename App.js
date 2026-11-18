@@ -99,9 +99,12 @@ export default function App() {
       // Silent: an old save may already satisfy several achievements that didn't exist yet when
       // it was written, and those shouldn't all fire toasts the instant the app opens.
       const evaluated = noteAchievements(decayed, current, true)
+      // Backdate any achievement decay alone could have unlocked to its real offline moment,
+      // before it's diffed into the log below.
+      const backdated = eventLog.backdateOfflineUnlocks(loaded, evaluated, current)
       // Diffed against the pre-decay load so sickness, evolution and backfilled unlocks that
       // happened offline show up in the log too.
-      const recorded = eventLog.recordTransition(loaded, evaluated, current)
+      const recorded = eventLog.recordTransition(loaded, backdated, current)
       petRef.current = recorded
       setPet(recorded)
       setNow(current)

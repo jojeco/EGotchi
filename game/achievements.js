@@ -130,6 +130,7 @@ function getProgress(pet) {
 
 module.exports = {
   STAGE_ORDER,
+  DEVOTED_STREAK_MS,
   ACHIEVEMENTS,
   ACHIEVEMENT_IDS,
   evaluateAchievements,

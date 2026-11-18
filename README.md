@@ -57,7 +57,8 @@ diffing the pet's state before and after each tick, action or load, so nothing h
 by hand. Only the newest 50 events are kept. `Components/EventLogPanel.js` shows a tappable
 "Recent activity" summary that expands into the 10 newest entries with a relative "Xm ago" time.
 Sick and evolved events that happened while the app was closed carry the real offline moment they
-occurred, not the moment the save was loaded.
+occurred, not the moment the save was loaded. Achievements unlocked by that same offline decay
+(reaching Baby/Adult, the Radiant form, a 30-minute care streak) are backdated the same way.
 
 ## Persistence
 

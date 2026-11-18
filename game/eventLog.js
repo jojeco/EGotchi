@@ -14,6 +14,14 @@ const EVENT_TYPES = ['feed', 'play', 'rest', 'sick', 'recovered', 'evolved', 'ac
 const SICK_AFTER_MS = 2 * 60e3
 const STAGE_AGE_MS = { egg: 0, baby: 2 * 60e3, child: 10 * 60e3, teen: 30 * 60e3, adult: 60 * 60e3 }
 
+// Duplicated (not required) from game/achievements.js, same approach as STAGE_AGE_MS above. Used
+// to recover the real offline moment a care-streak achievement crossed its threshold.
+const DEVOTED_STREAK_MS = 30 * 60e3
+
+// Only these four achievements can unlock from decay alone (stage boundaries + an unbroken care
+// streak) — every other achievement needs an action or a stat recovery, which decay can't cause.
+const OFFLINE_BACKDATE_IDS = ['hatched', 'grown_up', 'radiant', 'devoted']
+
 // Mirrors the counter -> event-type mapping App.js cares about. Order here also drives the
 // "actions first" ordering within a single diffEvents batch.
 const HISTORY_EVENT_MAP = [
@@ -109,6 +117,54 @@ function diffEvents(prev, next, now) {
   return events
 }
 
+// Pure: never throws. Backdates the handful of achievements decay alone can unlock (hatched/
+// grown_up/radiant at their stage boundary, devoted at the 30-minute care-streak crossing) to the
+// real offline moment they happened, instead of the load-time `now` evaluateAchievements stamped
+// them with — same reasoning as the sick/evolved handling in diffEvents above. Every other
+// achievement (actions, stat recovery) can't be caused by decay, so it keeps `now`. Returns the
+// exact same `next` reference when nothing changes, matching appendEvents'/evaluateAchievements'
+// no-op convention.
+function backdateOfflineUnlocks(prev, next, now) {
+  const prevAchievements = achievementsOf(prev)
+  const nextAchievements = achievementsOf(next)
+  const lo = (prev && typeof prev.updatedAt === 'number' && Number.isFinite(prev.updatedAt)) ? prev.updatedAt : now
+
+  const prevAgeMs = prev ? prev.ageMs : undefined
+  const nextAgeMs = next ? next.ageMs : undefined
+  // Only derive a real-time moment when ageMs actually advanced (a genuine offline gap), same
+  // gate diffEvents uses for `evolved`. Without that, there's no decay window to anchor on.
+  const agesAdvanced = lo !== now && typeof prevAgeMs === 'number' && Number.isFinite(prevAgeMs) &&
+    typeof nextAgeMs === 'number' && Number.isFinite(nextAgeMs) && nextAgeMs > prevAgeMs
+
+  let achievements = nextAchievements
+  for (const id of OFFLINE_BACKDATE_IDS) {
+    if (prevAchievements[id] !== undefined) continue
+    if (nextAchievements[id] !== now) continue
+    if (!agesAdvanced) continue
+
+    let at = now
+    if (id === 'hatched' || id === 'grown_up' || id === 'radiant') {
+      const boundary = id === 'hatched' ? STAGE_AGE_MS.baby : STAGE_AGE_MS.adult
+      at = clampAt(prev.updatedAt + (boundary - prevAgeMs), lo, now, now)
+    } else if (id === 'devoted') {
+      const prevStreak = historyOf(prev).careStreakMs
+      const nextStreak = historyOf(next).careStreakMs
+      const streaksFinite = typeof prevStreak === 'number' && Number.isFinite(prevStreak) &&
+        typeof nextStreak === 'number' && Number.isFinite(nextStreak)
+      if (streaksFinite && nextStreak >= DEVOTED_STREAK_MS) {
+        at = clampAt(prev.updatedAt + (DEVOTED_STREAK_MS - prevStreak), lo, now, now)
+      }
+    }
+
+    if (at === now) continue
+    if (achievements === nextAchievements) achievements = { ...nextAchievements }
+    achievements[id] = at
+  }
+
+  if (achievements === nextAchievements) return next
+  return { ...next, achievements }
+}
+
 // Pure: same contract as evaluateAchievements — returns the exact same `pet` reference when
 // there's nothing to append, so callers can skip a state update.
 function appendEvents(pet, events) {
@@ -185,7 +241,9 @@ module.exports = {
   EVENT_TYPES,
   SICK_AFTER_MS,
   STAGE_AGE_MS,
+  DEVOTED_STREAK_MS,
   diffEvents,
+  backdateOfflineUnlocks,
   appendEvents,
   recordTransition,
   coerceEvents,
