@@ -73,9 +73,11 @@
   result is handed to `recordTransition`.
 - Add a small component/integration test (or at least a bundle check) for `App.js`; today
   only the pure `game/` modules are covered.
-- The multi-stage-jump-logs-only-one-evolved-event quirk (a long offline gap that crosses two
-  stage boundaries only logs the final one) is unrelated to the offline-achievement fix above
-  and still open.
+- [x] The multi-stage-jump-logs-only-one-evolved-event quirk (a long offline gap that crosses two
+  stage boundaries only logs the final one). Fixed: `diffEvents` in `game/eventLog.js` now walks
+  every stage index between the previous and new stage when `ageMs` advanced, pushing one
+  `evolved` event per stage crossed (each at its own real boundary moment via the existing
+  `clampAt` formula), instead of a single event for the final stage only.
 - `backdateOfflineUnlocks` only covers the four achievements decay alone can unlock; if a future
   achievement becomes decay-derivable (e.g. a streak-based one that isn't `devoted`), it needs
   adding to `OFFLINE_BACKDATE_IDS` and its own branch.

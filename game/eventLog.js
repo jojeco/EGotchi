@@ -1,8 +1,9 @@
 // Timestamped activity log, built by diffing a pet's state before/after a tick, action or load.
 // CommonJS, no imports — kept standalone like game/achievements.js, so callers (App.js, tests)
 // pass the pet objects straight in and this module never requires game/petState.js.
-// Sick/evolved events carry the real offline moment they happened (not the load-time `now`),
-// and the returned batch is time-sorted ascending.
+// Sick/evolved events carry the real offline moment they happened (not the load-time `now`), a
+// gap crossing several stage boundaries logs one `evolved` per stage crossed, and the returned
+// batch is time-sorted ascending.
 'use strict'
 
 const MAX_EVENTS = 50
@@ -13,6 +14,9 @@ const EVENT_TYPES = ['feed', 'play', 'rest', 'sick', 'recovered', 'evolved', 'ac
 // happened, matching the timing applyDecay itself uses.
 const SICK_AFTER_MS = 2 * 60e3
 const STAGE_AGE_MS = { egg: 0, baby: 2 * 60e3, child: 10 * 60e3, teen: 30 * 60e3, adult: 60 * 60e3 }
+// Stage order, duplicated (not required) from game/petState.js's STAGES, same approach as
+// STAGE_AGE_MS above — its keys are already in egg->adult order, but this documents that.
+const STAGES = Object.keys(STAGE_AGE_MS)
 
 // Duplicated (not required) from game/achievements.js, same approach as STAGE_AGE_MS above. Used
 // to recover the real offline moment a care-streak achievement crossed its threshold.
@@ -57,7 +61,8 @@ function clampAt(t, lo, hi, fallback) {
 
 // Pure: never throws. Sick/evolved events carry the real offline moment they happened (derived
 // from zeroSince/ageMs, same as applyDecay), not the load-time `now` — clamped into
-// [prev.updatedAt, now] so a bad/missing timestamp can't escape that window. The returned batch
+// [prev.updatedAt, now] so a bad/missing timestamp can't escape that window. A gap that crosses
+// several stage boundaries at once logs one `evolved` event per stage crossed. The returned batch
 // is sorted by `at` ascending before it's handed back.
 function diffEvents(prev, next, now) {
   const events = []
@@ -90,7 +95,6 @@ function diffEvents(prev, next, now) {
   const prevStage = prev && typeof prev.stage === 'string' ? prev.stage : 'egg'
   const nextStage = next && typeof next.stage === 'string' ? next.stage : 'egg'
   if (nextStage !== prevStage) {
-    const adultForm = nextStage === 'adult' && next.adultForm ? next.adultForm : null
     const prevAgeMs = prev ? prev.ageMs : undefined
     const nextAgeMs = next ? next.ageMs : undefined
     // Only derive a real-time boundary crossing when ageMs actually advanced (a genuine offline
@@ -99,10 +103,24 @@ function diffEvents(prev, next, now) {
     const agesAdvanced = typeof prevAgeMs === 'number' && Number.isFinite(prevAgeMs) &&
       typeof nextAgeMs === 'number' && Number.isFinite(nextAgeMs) && nextAgeMs > prevAgeMs &&
       Object.prototype.hasOwnProperty.call(STAGE_AGE_MS, nextStage)
-    const evolvedAt = agesAdvanced
-      ? clampAt(prev.updatedAt + (STAGE_AGE_MS[nextStage] - prevAgeMs), lo, now, now)
-      : now
-    events.push({ type: 'evolved', at: evolvedAt, detail: { stage: nextStage, adultForm } })
+    const prevIdx = STAGES.indexOf(prevStage)
+    const nextIdx = STAGES.indexOf(nextStage)
+    if (agesAdvanced && prevIdx !== -1 && nextIdx !== -1 && nextIdx > prevIdx) {
+      // A long enough gap can cross several stage boundaries at once (e.g. Egg straight to
+      // Child) — log one `evolved` event per stage crossed, each at its own real boundary moment.
+      for (let i = prevIdx + 1; i <= nextIdx; i++) {
+        const stage = STAGES[i]
+        const adultForm = stage === 'adult' && next.adultForm ? next.adultForm : null
+        const at = clampAt(prev.updatedAt + (STAGE_AGE_MS[stage] - prevAgeMs), lo, now, now)
+        events.push({ type: 'evolved', at, detail: { stage, adultForm } })
+      }
+    } else {
+      const adultForm = nextStage === 'adult' && next.adultForm ? next.adultForm : null
+      const evolvedAt = agesAdvanced
+        ? clampAt(prev.updatedAt + (STAGE_AGE_MS[nextStage] - prevAgeMs), lo, now, now)
+        : now
+      events.push({ type: 'evolved', at: evolvedAt, detail: { stage: nextStage, adultForm } })
+    }
   }
 
   const prevAchievements = achievementsOf(prev)

@@ -967,15 +967,55 @@ test('an offline evolve logs the real stage-boundary moment, not load time', () 
 
 test('an offline gap producing both a sick and an evolved event returns them time-sorted', () => {
   const base = petState.createPet(T0)
-  const loadedAt = T0 + 15 * 60e3 // 15 minutes offline: crosses into Child and goes Sick
+  const loadedAt = T0 + 15 * 60e3 // 15 minutes offline: crosses into Baby and Child, and goes Sick
   const next = petState.applyDecay(base, loadedAt)
   assert.strictEqual(next.stage, 'child')
   assert.strictEqual(next.sick, true)
   const events = eventLog.diffEvents(base, next, loadedAt)
-  assert.deepStrictEqual(events.map(e => e.type), ['evolved', 'sick'])
+  assert.deepStrictEqual(events.map(e => e.type), ['evolved', 'evolved', 'sick'])
   for (let i = 1; i < events.length; i++) {
     assert.ok(events[i].at >= events[i - 1].at, 'events must be sorted ascending by at')
   }
+})
+
+test('a gap crossing Egg straight to Child logs one evolved event per stage crossed', () => {
+  const base = petState.createPet(T0)
+  const loadedAt = T0 + 15 * MIN
+  const next = petState.applyDecay(base, loadedAt)
+  const evolved = eventLog.diffEvents(base, next, loadedAt).filter(e => e.type === 'evolved')
+  assert.deepStrictEqual(evolved, [
+    { type: 'evolved', at: T0 + petState.STAGE_AGE_MS.baby, detail: { stage: 'baby', adultForm: null } },
+    { type: 'evolved', at: T0 + petState.STAGE_AGE_MS.child, detail: { stage: 'child', adultForm: null } },
+  ])
+})
+
+test('a full jump to Adult (beyond the 12h offline cap) logs every stage crossed, only Adult with adultForm', () => {
+  const base = petState.createPet(T0)
+  const loadedAt = T0 + 20 * 3600e3 // 20 hours offline, beyond MAX_OFFLINE_MS
+  const next = petState.applyDecay(base, loadedAt)
+  assert.strictEqual(next.stage, 'adult')
+  const evolved = eventLog.diffEvents(base, next, loadedAt).filter(e => e.type === 'evolved')
+  assert.deepStrictEqual(evolved.map(e => e.detail.stage), ['baby', 'child', 'teen', 'adult'])
+  for (const e of evolved) {
+    assert.strictEqual(e.detail.adultForm, e.detail.stage === 'adult' ? next.adultForm : null)
+    assert.ok(e.at >= base.updatedAt && e.at <= loadedAt, 'at must stay within [base.updatedAt, loadedAt]')
+  }
+  for (let i = 1; i < evolved.length; i++) {
+    assert.ok(evolved[i].at >= evolved[i - 1].at, 'evolved events must be non-decreasing by at')
+  }
+})
+
+test('a mid-way stage start (non-zero prevAgeMs) only logs the stages still ahead of it', () => {
+  const prevAgeMs = 5 * MIN
+  const prev = { ...petState.createPet(T0), stage: 'baby', ageMs: prevAgeMs, updatedAt: T0 }
+  const loadedAt = T0 + petState.STAGE_AGE_MS.teen - prevAgeMs
+  const next = petState.applyDecay(prev, loadedAt)
+  assert.strictEqual(next.stage, 'teen')
+  const evolved = eventLog.diffEvents(prev, next, loadedAt).filter(e => e.type === 'evolved')
+  assert.deepStrictEqual(evolved, [
+    { type: 'evolved', at: T0 + (petState.STAGE_AGE_MS.child - prevAgeMs), detail: { stage: 'child', adultForm: null } },
+    { type: 'evolved', at: T0 + (petState.STAGE_AGE_MS.teen - prevAgeMs), detail: { stage: 'teen', adultForm: null } },
+  ])
 })
 
 test('a gap beyond the 12h MAX_OFFLINE_MS cap still keeps every event at within [prev.updatedAt, now]', () => {
